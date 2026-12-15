@@ -14,13 +14,9 @@ import uploadRoutes from "./routes/upload.js";
 dns.setServers(["1.1.1.1", "8.8.8.8"]);
 
 const app = express();
-const PORT = Number(process.env.PORT) || 8000;
 
 // ---------------------------------------------------------------------------
-// CORS — allowlist enforced in every environment so credentialed requests
-// (HTTPOnly session cookies) are only accepted from known frontends.
-// CLIENT_URL (comma-separated) is always allowed and must include the
-// frontend origin (e.g. http://localhost:3000).
+// CORS Configuration - Enhanced for Vercel Production
 // ---------------------------------------------------------------------------
 const allowedOrigins = new Set([
   "http://localhost:3000",
@@ -29,29 +25,56 @@ const allowedOrigins = new Set([
   "http://127.0.0.1:5173",
   "http://localhost:8000",
   "http://127.0.0.1:8000",
+  "https://studios-space-murex.vercel.app", // আপনার প্রোডাকশন ডোমেইন
 ]);
-for (const value of (process.env.CLIENT_URL ?? "").split(",")) {
-  const origin = value.trim().replace(/\/+$/, "");
-  if (origin) allowedOrigins.add(origin);
+
+// Add CLIENT_URL from environment variables (comma separated)
+if (process.env.CLIENT_URL) {
+  const originsFromEnv = process.env.CLIENT_URL.split(",").map(url => url.trim().replace(/\/+$/, ""));
+  originsFromEnv.forEach(origin => {
+    if (origin) allowedOrigins.add(origin);
+  });
 }
 
 app.use(
   cors({
-    credentials: true,
+    credentials: true, // Cookie পাঠানোর জন্য অত্যন্ত জরুরি
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-    origin(origin, callback) {
-      if (!origin || allowedOrigins.has(origin)) {
+    allowedHeaders: ["Content-Type", "Authorization", "Cookie"],
+    origin: function (origin, callback) {
+      // Postman বা Server-to-Server রিকোয়েস্টের জন্য (origin = undefined)
+      if (!origin) return callback(null, true);
+      
+      // যদি অনুমোদিত তালিকায় থাকে
+      if (allowedOrigins.has(origin)) {
         return callback(null, true);
       }
-      callback(null, false);
+      
+      // এরর লগ করে রিকোয়েস্ট ব্লক করা
+      console.error("CORS blocked origin:", origin);
+      return callback(new Error("Not allowed by CORS"));
     },
   })
 );
 
+// Pre-flight requests handle করা
+app.options("*", cors());
+
 // 16mb JSON limit so base64 image uploads (≈10MB decoded) fit comfortably.
 app.use(express.json({ limit: "16mb" }));
 app.use(cookieParser());
+
+// ---------------------------------------------------------------------------
+// Database Connection Middleware for Vercel
+// ---------------------------------------------------------------------------
+app.use(async (req, res, next) => {
+  try {
+    await connectToMongoDB();
+  } catch (err) {
+    console.error("DB Connection Error:", err.message);
+  }
+  next();
+});
 
 // ---------------------------------------------------------------------------
 // Basic routes
@@ -60,8 +83,8 @@ app.get("/", (req, res) => {
   res.send("Hello World");
 });
 
-// GET /api/health — API health check (also available at /health)
-function healthHandler(req, res) {
+// Health check
+app.get("/api/health", (req, res) => {
   let database = "disconnected";
   try {
     getDb();
@@ -75,9 +98,23 @@ function healthHandler(req, res) {
     timestamp: new Date().toISOString(),
     database,
   });
-}
-app.get("/api/health", healthHandler);
-app.get("/health", healthHandler);
+});
+
+app.get("/health", (req, res) => {
+  let database = "disconnected";
+  try {
+    getDb();
+    database = "connected";
+  } catch {
+    database = "disconnected";
+  }
+  res.json({
+    status: "ok",
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+    database,
+  });
+});
 
 app.post("/add-destination", (req, res) => {
   res.send("Destination added successfully");
@@ -93,13 +130,17 @@ app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/upload", uploadRoutes);
 
 // ---------------------------------------------------------------------------
-// 404 + error handling
+// 404 + Error Handling
 // ---------------------------------------------------------------------------
 app.use((req, res) => {
   res.status(404).json({ error: "Not found" });
 });
 
 app.use((err, req, res, next) => {
+  // CORS এরর হ্যান্ডেল করা
+  if (err.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: "CORS blocked" });
+  }
   if (err.type === "entity.parse.failed") {
     return res.status(400).json({ error: "Invalid request body" });
   }
@@ -113,18 +154,24 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: "Internal server error" });
 });
 
-async function start() {
-  try {
-    await connectToMongoDB();
-  } catch (err) {
-    console.error("MongoDB connection failed:", err.message);
-  }
+// ---------------------------------------------------------------------------
+// Vercel Deployment Configuration
+// ---------------------------------------------------------------------------
+export default app;
 
-  app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-  });
+// Local Development Server (Vercel-এ এটি রান হবে না)
+if (process.env.NODE_ENV !== "production") {
+  const PORT = Number(process.env.PORT) || 8000;
+  connectToMongoDB()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error("MongoDB connection failed:", err.message);
+      app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT} (without DB)`);
+      });
+    });
 }
-
-start();
-
-export { app, connectToMongoDB };

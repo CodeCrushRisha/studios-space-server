@@ -6,8 +6,10 @@ const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7;
 
 export const sessionCookieOptions = {
   httpOnly: true,
-  sameSite: "lax",
-  secure: process.env.NODE_ENV === "production",
+  // Cross-domain (Frontend এবং Backend আলাদা ডোমেইনে) কুকি পাঠানোর জন্য
+  // sameSite কে "none" এবং secure কে true করতে হবে।
+  sameSite: "none", 
+  secure: true, 
   path: "/",
   maxAge: SESSION_DURATION_SECONDS,
 };

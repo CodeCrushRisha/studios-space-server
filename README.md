@@ -49,7 +49,7 @@ Server runs at `http://localhost:8000`.
 - Allowed origins are enforced in **every** environment: `http://localhost:3000`, `http://127.0.0.1:3000`, the Vite equivalents (`:5173`), the API origin itself, plus anything listed in `CLIENT_URL`.
 - `Access-Control-Allow-Credentials: true` is always set so the browser can send the HTTPOnly session cookie from `http://localhost:3000`.
 - Requests from any other origin get no CORS headers and are blocked by the browser.
-- Session cookie: `studiospace_session` — `httpOnly`, `sameSite: "lax"`, `secure` in production.
+- Session cookie: `studiospace_session` — `httpOnly`, `sameSite: "none"`, `secure: true` (cross-origin so the Express API on its own Vercel domain can receive it from the frontend).
 
 ## API
 
